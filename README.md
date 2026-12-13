@@ -6,9 +6,7 @@ running on one small ESP32-C6 board. No IKEA hub, no account, no cloud.**
 The board runs its own Thread network, pairs the bulbs over Matter, and serves a small web
 app on your home Wi-Fi with rooms, scenes and colours. iPhone widgets work through Shortcuts.
 
-<!-- TODO before publishing: add photos -->
-<!-- ![The hub on its charger](docs/images/hub.jpg) -->
-<!-- ![The phone app](docs/images/app.png) -->
+<img src="docs/images/app.png" alt="The phone app" width="300">
 
 Based on [PostmanB/c6-ikea-matter-hub](https://github.com/PostmanB/c6-ikea-matter-hub), which
 proved that a single ESP32-C6 can pair IKEA's Matter-over-Thread devices on its own. This
@@ -36,6 +34,12 @@ fork adds five lamp slots, Wi-Fi, the phone app, rooms, scenes and saved colours
 | Wi-Fi | A 2.4 GHz network | Almost every home router has one |
 
 More on boards, cables and which devices work: [docs/HARDWARE.md](docs/HARDWARE.md).
+
+**Optional: a case.** If you have a 3D printer, a small case that holds the board on its
+charger keeps it tidy, like this
+[ESP32 socket case on Thingiverse](https://www.thingiverse.com/thing:6072145). That one
+was made for a different ESP32 board and charger, so check the size or
+[search for an ESP32-C6 case](https://www.thingiverse.com/search?q=esp32-c6+case).
 
 ## How to install
 
