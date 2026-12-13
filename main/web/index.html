@@ -1,0 +1,359 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lights">
+<meta name="theme-color" content="#141210">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<title>Lights</title>
+<style>
+:root{--bg:#141210;--card:#1f1c19;--card2:#2a2622;--line:#3a352f;--text:#f3ede6;--muted:#a39a8f;--accent:#f2b45a;--ok:#7bc47f;--bad:#e0705a;--r:18px}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;background:var(--bg);color:var(--text);font:16px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+body{padding:calc(env(safe-area-inset-top) + 14px) 16px calc(env(safe-area-inset-bottom) + 28px);max-width:560px;margin:0 auto}
+header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px}
+h1{font-size:28px;margin:0;font-weight:650;letter-spacing:-.02em}
+.sub{color:var(--muted);font-size:14px}
+button{font:inherit;color:inherit;background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:10px 14px;cursor:pointer}
+button:active{transform:scale(.97)}
+.icon{width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:20px;border-radius:50%}
+.row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;margin:0 -16px 16px;padding-left:16px;padding-right:16px;scrollbar-width:none}
+.row::-webkit-scrollbar{display:none}
+.chip{flex:none;border-radius:999px;padding:9px 16px;font-size:15px;white-space:nowrap}
+.chip.on{background:#3b2e1c;border-color:#7a5a2c;color:#ffd9a0}
+.label{font-size:13px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em;margin:0 0 8px}
+.lamps{display:grid;gap:10px}
+.lamp{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:14px 14px 12px;position:relative;overflow:hidden;overflow:clip;transition:border-color .3s}
+.lamp.on{border-color:color-mix(in srgb,var(--glow) 55%,var(--line))}
+.lamp .halo{position:absolute;inset:-40% -10% auto auto;width:180px;height:180px;border-radius:50%;background:var(--glow);filter:blur(60px);opacity:0;transition:opacity .4s;pointer-events:none}
+.lamp.on .halo{opacity:.28}
+.top{display:flex;align-items:center;gap:12px;position:relative}
+.bulb{width:40px;height:40px;border-radius:50%;background:var(--card2);border:1px solid var(--line);flex:none;display:grid;place-items:center;font-size:18px}
+.lamp.on .bulb{background:var(--glow);border-color:transparent;box-shadow:0 0 18px var(--glow)}
+.name{flex:1;min-width:0}
+.name b{display:block;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.name span{font-size:13px;color:var(--muted)}
+.switch{width:52px;height:32px;border-radius:999px;background:var(--card2);border:1px solid var(--line);position:relative;padding:0;flex:none}
+.switch::after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#8d847a;transition:left .2s,background .2s}
+.switch.on{background:var(--accent);border-color:var(--accent)}
+.switch.on::after{left:23px;background:#fff}
+.more{width:36px;height:32px;padding:0;border-radius:10px;font-size:18px;line-height:1;flex:none}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:34px;background:transparent;margin:10px 0 0;position:relative}
+input[type=range]::-webkit-slider-runnable-track{height:34px;border-radius:12px;background:var(--track,var(--card2))}
+input[type=range]::-moz-range-track{height:34px;border-radius:12px;background:var(--track,var(--card2))}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:28px;height:28px;margin-top:3px;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008}
+input[type=range]::-moz-range-thumb{width:28px;height:28px;border:0;border-radius:50%;background:#fff;box-shadow:0 1px 4px #0008}
+.bright{--track:linear-gradient(90deg,#3a342d,var(--glow,#f2b45a))}
+.kelvin{--track:linear-gradient(90deg,#ff9d3c,#ffe2b8 45%,#d8e6ff)}
+.hue{--track:linear-gradient(90deg,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)}
+.sat{--track:linear-gradient(90deg,#eee,var(--pure,#f00))}
+.panel{display:none;padding-top:6px}
+.lamp.open .panel{display:block}
+.sw{display:flex;gap:10px;margin-top:12px;flex-wrap:wrap}
+.sw button{width:34px;height:34px;border-radius:50%;padding:0;border:2px solid #0006}
+.sw button.add{background:transparent;border:2px dashed var(--line);color:inherit;font-size:20px;line-height:1}
+.dot{display:inline-block;width:26px;height:26px;border-radius:50%;border:2px solid #0006;flex:none}
+.tag{font-size:12px;color:var(--muted)}
+.off .name span{color:var(--bad)}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:var(--r);padding:22px;color:var(--muted);text-align:center}
+dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:22px;padding:18px;width:min(520px,94vw);max-height:86vh}
+dialog::backdrop{background:#000a}
+dialog h2{margin:0 0 4px;font-size:20px}
+dialog h3{margin:18px 0 8px;font-size:15px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}
+.field{display:flex;gap:8px;margin:6px 0;align-items:center}
+.field input[type=text],select{flex:1;min-width:0;font:inherit;color:var(--text);background:var(--card2);border:1px solid var(--line);border-radius:10px;padding:9px 10px}
+.checks{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}
+.checks label{background:var(--card2);border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:14px}
+.box{border:1px solid var(--line);border-radius:14px;padding:10px;margin:8px 0}
+.danger{color:var(--bad)}
+.info{font-size:13px;color:var(--muted);line-height:1.6}
+#toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom) + 18px);transform:translateX(-50%);background:#000c;padding:10px 16px;border-radius:12px;font-size:14px;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.show{opacity:1}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Lights</h1><div class="sub" id="summary">Connecting…</div></div>
+  <button class="icon" id="gear" aria-label="Settings">⚙︎</button>
+</header>
+
+<p class="label">Rooms</p>
+<div class="row" id="groups"></div>
+<p class="label">Scenes</p>
+<div class="row" id="scenes"></div>
+<p class="label">Lamps</p>
+<div class="lamps" id="lamps"></div>
+
+<dialog id="settings">
+  <div style="display:flex;justify-content:space-between;align-items:center"><h2>Settings</h2><button class="icon" id="close" aria-label="Close">✕</button></div>
+  <h3>Lamp names</h3><div id="names"></div>
+  <h3>Rooms</h3><div id="groupEdit"></div><button id="addGroup">Add room</button>
+  <h3>Scenes</h3><p class="info">A scene saves exactly what the lamps look like right now.</p><div id="sceneEdit"></div><button id="addScene">Save current lights as new scene</button>
+  <h3>Saved colours</h3><div id="colorEdit"></div>
+  <h3>Remotes</h3><div id="remoteEdit"></div>
+  <h3>Hub</h3><div class="info" id="hubInfo"></div>
+</dialog>
+<div id="toast"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let state = null, built = '', lastError = 0;
+const busy = new Map();            // control key -> time of last user input
+const HOLD = 2500;                 // ignore server values for a control this long after touching it
+const open = new Set();
+
+function toast(text){ const t=$('toast'); t.textContent=text; t.classList.add('show'); clearTimeout(toast.t); toast.t=setTimeout(()=>t.classList.remove('show'),1800); }
+async function api(path, params = {}, method = 'POST') {
+  const q = new URLSearchParams(params).toString();
+  try {
+    const r = await fetch(path + (q ? '?' + q : ''), {method, cache: 'no-store'});
+    const j = await r.json();
+    if (!r.ok || j.ok === false) throw new Error(j.error || r.status);
+    return j;
+  } catch (e) {
+    if (Date.now() - lastError > 4000) toast('Hub not reachable: ' + e.message);
+    lastError = Date.now();
+    throw e;
+  }
+}
+// Leading + trailing throttle so a dragged slider sends ~8 updates/s and always the final value.
+function throttled(key, fn, ms = 130) {
+  const s = throttled.s || (throttled.s = {});
+  const now = Date.now(), slot = s[key] || (s[key] = {at: 0, timer: 0, args: null});
+  slot.args = fn;
+  if (now - slot.at >= ms) { slot.at = now; fn(); }
+  else if (!slot.timer) slot.timer = setTimeout(() => { slot.timer = 0; slot.at = Date.now(); slot.args(); }, ms - (now - slot.at));
+}
+const touched = key => busy.set(key, Date.now());
+const fresh = key => Date.now() - (busy.get(key) || 0) > HOLD;
+
+function kelvinRGB(k) {
+  const t = k / 100; let r, g, b;
+  r = t <= 66 ? 255 : 329.7 * Math.pow(t - 60, -0.1332);
+  g = t <= 66 ? 99.47 * Math.log(t) - 161.1 : 288.1 * Math.pow(t - 60, -0.0755);
+  b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5 * Math.log(t - 10) - 305;
+  const c = v => Math.max(0, Math.min(255, Math.round(v)));
+  return `rgb(${c(r)},${c(g)},${c(b)})`;
+}
+const lampColor = l => l.mode === 2 || !l.color ? kelvinRGB(l.kelvin || 2700) : `hsl(${l.hue},${Math.max(l.sat, 25)}%,60%)`;
+const colorCss = c => c.k ? kelvinRGB(c.k) : `hsl(${c.h},${c.s}%,55%)`;
+const set = (target, params) => api('/api/set', Object.assign({target}, params)).then(poll).catch(() => {});
+
+function build() {
+  const lamps = state.lamps.filter(l => l.paired);
+  const key = JSON.stringify([lamps.map(l => [l.id, l.name, l.color, l.white]), state.groups.map(g => [g.id, g.name]), state.scenes.map(s => [s.id, s.name]), state.colors || []]);
+  if (key === built) return;
+  built = key;
+  // Rooms row: "All" plus each saved group. Tapping toggles the whole room.
+  const groups = $('groups'); groups.innerHTML = '';
+  const chip = (text, id, onClick) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = text; b.dataset.id = id; b.onclick = onClick; groups.append(b); };
+  chip('All lamps', 'all', () => set('all', {toggle: 1}));
+  for (const g of state.groups) chip(g.name, 'group:' + g.id, () => set('group:' + g.id, {toggle: 1}));
+  const scenes = $('scenes'); scenes.innerHTML = '';
+  for (const s of state.scenes) {
+    const b = document.createElement('button'); b.className = 'chip'; b.textContent = s.name;
+    b.onclick = () => api('/api/scene/apply', {id: s.id}).then(() => { toast(s.name); poll(); }).catch(() => {});
+    scenes.append(b);
+  }
+  const off = document.createElement('button'); off.className = 'chip'; off.textContent = 'All off';
+  off.onclick = () => set('all', {on: 0}); scenes.append(off);
+
+  const box = $('lamps'); box.innerHTML = '';
+  if (!lamps.length) { box.innerHTML = '<div class="empty">No lamps paired yet.<br>Pair them over USB with the setup page, then they appear here.</div>'; return; }
+  for (const l of lamps) {
+    const t = `lamp:${l.id}`;
+    const el = document.createElement('div');
+    el.className = 'lamp'; el.id = 'lamp' + l.id;
+    el.innerHTML = `<div class="halo"></div>
+      <div class="top"><div class="bulb">💡</div><div class="name"><b></b><span></span></div>
+      ${l.color || l.white ? '<button class="more" aria-label="Colour">⋯</button>' : ''}<button class="switch" aria-label="On/off"></button></div>
+      <input type="range" class="bright" min="1" max="100" aria-label="Brightness">
+      <div class="panel">
+        ${l.white ? '<div class="tag">White</div><input type="range" class="kelvin" step="50" aria-label="White temperature">' : ''}
+        ${l.color ? '<div class="tag">Colour</div><input type="range" class="hue" min="0" max="359" aria-label="Hue"><input type="range" class="sat" min="0" max="100" aria-label="Saturation">' : ''}
+        <div class="sw"></div>
+      </div>`;
+    el.querySelector('.name b').textContent = l.name;
+    el.querySelector('.switch').onclick = () => { touched(t + 'on'); const on = !el.classList.contains('on'); el.classList.toggle('on', on); el.querySelector('.switch').classList.toggle('on', on); set(t, {on: on ? 1 : 0}); };
+    const more = el.querySelector('.more');
+    if (more) more.onclick = () => { el.classList.toggle('open'); el.classList.contains('open') ? open.add(l.id) : open.delete(l.id); };
+    if (open.has(l.id)) el.classList.add('open');
+    const bright = el.querySelector('.bright');
+    bright.oninput = () => { touched(t + 'level'); touched(t + 'on'); el.classList.add('on'); el.querySelector('.switch').classList.add('on'); throttled(t + 'level', () => set(t, {level: bright.value})); };
+    const k = el.querySelector('.kelvin');
+    if (k) { k.min = l.kmin || 2200; k.max = l.kmax || 6500; k.oninput = () => { touched(t + 'color'); el.style.setProperty('--glow', kelvinRGB(+k.value)); throttled(t + 'color', () => set(t, {kelvin: k.value, on: 1})); }; }
+    const hue = el.querySelector('.hue'), sat = el.querySelector('.sat');
+    if (hue) {
+      const send = () => { touched(t + 'color'); const c = `hsl(${hue.value},${sat.value}%,55%)`; el.style.setProperty('--glow', c); sat.style.setProperty('--pure', `hsl(${hue.value},100%,50%)`); throttled(t + 'color', () => set(t, {hue: hue.value, sat: sat.value, on: 1})); };
+      hue.oninput = send; sat.oninput = send;
+    }
+    const sw = el.querySelector('.sw');
+    const swatches = [];
+    if (l.white) swatches.push({k: 2200}, {k: 2700}, {k: 4000}, {k: 6000});
+    if (l.color) swatches.push({h: 0, s: 100}, {h: 30, s: 100}, {h: 120, s: 100}, {h: 200, s: 100}, {h: 240, s: 100}, {h: 290, s: 100}, {h: 330, s: 70});
+    for (const s of swatches) {
+      const b = document.createElement('button');
+      b.style.background = s.k ? kelvinRGB(s.k) : `hsl(${s.h},${s.s}%,55%)`;
+      b.setAttribute('aria-label', s.k ? `${s.k} K` : `hue ${s.h}`);
+      b.onclick = () => { touched(t + 'color'); set(t, s.k ? {kelvin: s.k, on: 1} : {hue: s.h, sat: s.s, on: 1}); };
+      sw.append(b);
+    }
+    for (const c of state.colors || []) {
+      if (c.k ? !l.white : !l.color) continue;
+      const b = document.createElement('button');
+      b.style.background = colorCss(c);
+      b.setAttribute('aria-label', c.k ? `saved ${c.k} K` : `saved hue ${c.h}`);
+      b.onclick = () => { touched(t + 'color'); set(t, c.k ? {kelvin: c.k, on: 1} : {hue: c.h, sat: c.s, on: 1}); };
+      sw.append(b);
+    }
+    const add = document.createElement('button');
+    add.className = 'add'; add.textContent = '+'; add.setAttribute('aria-label', 'Save this colour');
+    add.onclick = () => {
+      const now = state.lamps.find(x => x.id === l.id) || l;
+      const params = now.mode === 2 || !now.color ? {kelvin: now.kelvin} : {hue: now.hue, sat: now.sat};
+      api('/api/color/save', params).then(() => { toast('Colour saved'); poll(); }).catch(() => {});
+    };
+    sw.append(add);
+    box.append(el);
+  }
+}
+
+function render() {
+  build();
+  const paired = state.lamps.filter(l => l.paired), on = paired.filter(l => l.on).length;
+  $('summary').textContent = !paired.length ? 'No lamps yet' : on ? `${on} of ${paired.length} on` : 'All off';
+  for (const b of $('groups').children) {
+    const id = b.dataset.id;
+    b.classList.toggle('on', id === 'all' ? !!state.allOn : !!(state.groups.find(g => 'group:' + g.id === id) || {}).on);
+  }
+  for (const l of paired) {
+    const el = $('lamp' + l.id); if (!el) continue;
+    const t = `lamp:${l.id}`;
+    if (fresh(t + 'on')) { el.classList.toggle('on', l.on); el.querySelector('.switch').classList.toggle('on', l.on); }
+    if (fresh(t + 'color')) el.style.setProperty('--glow', lampColor(l));
+    const status = !l.online ? 'Unreachable — switched off at the wall?' : l.on ? `${l.level}%` : 'Off';
+    el.classList.toggle('off', !l.online);
+    el.querySelector('.name span').textContent = status;
+    if (fresh(t + 'level')) el.querySelector('.bright').value = l.level;
+    if (fresh(t + 'color')) {
+      const k = el.querySelector('.kelvin'); if (k) k.value = l.kelvin;
+      const h = el.querySelector('.hue'), s = el.querySelector('.sat');
+      if (h) { h.value = l.hue; s.value = l.sat; s.style.setProperty('--pure', `hsl(${l.hue},100%,50%)`); }
+    }
+  }
+  if ($('settings').open) renderSettings(false);
+}
+
+async function poll() {
+  clearTimeout(poll.t);
+  try {
+    const r = await fetch('/api/state', {cache: 'no-store'});
+    state = await r.json();
+    render();
+  } catch (e) {
+    $('summary').textContent = 'Hub not reachable';
+  }
+  poll.t = setTimeout(poll, document.hidden ? 15000 : 2500);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
+
+// ------------------------------------------------------------- settings
+let settingsKey = '';
+function renderSettings(force) {
+  const key = JSON.stringify([state.lamps.map(l => [l.name, l.paired]), state.groups.map(g => [g.id, g.name, g.members]), state.scenes, state.colors || [], state.remotes.map(r => [r.paired, r.group])]);
+  if (!force && key === settingsKey) { hubInfo(); return; }
+  settingsKey = key;
+  const paired = state.lamps.filter(l => l.paired);
+  const names = $('names'); names.innerHTML = '';
+  for (const l of paired) {
+    const f = document.createElement('div'); f.className = 'field';
+    f.innerHTML = '<input type="text" maxlength="23"><button>Save</button>';
+    const input = f.querySelector('input'); input.value = l.name;
+    f.querySelector('button').onclick = () => api('/api/lamp/rename', {id: l.id, name: input.value.trim()}).then(() => { toast('Saved'); poll(); }).catch(() => {});
+    names.append(f);
+  }
+  if (!paired.length) names.innerHTML = '<p class="info">Pair lamps first.</p>';
+  const ge = $('groupEdit'); ge.innerHTML = '';
+  const groupBox = g => {
+    const d = document.createElement('div'); d.className = 'box';
+    d.innerHTML = '<div class="field"><input type="text" maxlength="23" placeholder="Living room"><button>Save</button><button class="danger">Delete</button></div><div class="checks"></div>';
+    d.querySelector('input').value = g ? g.name : '';
+    const checks = d.querySelector('.checks');
+    for (const l of paired) {
+      const lab = document.createElement('label');
+      lab.innerHTML = '<input type="checkbox"> ';
+      lab.append(document.createTextNode(l.name));
+      lab.querySelector('input').checked = g ? !!(g.members & (1 << l.id)) : false;
+      lab.querySelector('input').dataset.id = l.id;
+      checks.append(lab);
+    }
+    const [save, del] = d.querySelectorAll('button');
+    save.onclick = () => {
+      let members = 0;
+      for (const c of checks.querySelectorAll('input:checked')) members |= 1 << +c.dataset.id;
+      const name = d.querySelector('input').value.trim();
+      if (!name) return toast('Give the room a name');
+      api('/api/group/save', {id: g ? g.id : -1, name, members}).then(() => { toast('Room saved'); poll().then(() => renderSettings(true)); }).catch(() => {});
+    };
+    del.onclick = () => { if (!g) return d.remove(); api('/api/group/delete', {id: g.id}).then(() => { poll().then(() => renderSettings(true)); }).catch(() => {}); };
+    ge.append(d);
+  };
+  state.groups.forEach(groupBox);
+  $('addGroup').onclick = () => groupBox(null);
+  const se = $('sceneEdit'); se.innerHTML = '';
+  for (const s of state.scenes) {
+    const f = document.createElement('div'); f.className = 'field';
+    f.innerHTML = '<input type="text" maxlength="23"><button>Update</button><button class="danger">Delete</button>';
+    const input = f.querySelector('input'); input.value = s.name;
+    const [upd, del] = f.querySelectorAll('button');
+    upd.onclick = () => api('/api/scene/save', {id: s.id, name: input.value.trim()}).then(() => { toast('Scene saved from current lights'); poll(); }).catch(() => {});
+    del.onclick = () => api('/api/scene/delete', {id: s.id}).then(() => poll().then(() => renderSettings(true))).catch(() => {});
+    se.append(f);
+  }
+  $('addScene').onclick = () => {
+    const used = new Set(state.scenes.map(s => s.id));
+    const id = [0, 1, 2, 3, 4, 5].find(i => !used.has(i));
+    if (id === undefined) return toast('Six scenes max — update or delete one');
+    const name = prompt('Scene name', 'My scene'); if (!name) return;
+    api('/api/scene/save', {id, name: name.trim()}).then(() => { toast('Scene saved'); poll().then(() => renderSettings(true)); }).catch(() => {});
+  };
+  const ce = $('colorEdit'); ce.innerHTML = '';
+  for (const c of state.colors || []) {
+    const f = document.createElement('div'); f.className = 'field';
+    f.innerHTML = '<span class="dot"></span><span style="flex:1"></span><button class="danger">Remove</button>';
+    f.querySelector('.dot').style.background = colorCss(c);
+    f.children[1].textContent = c.k ? `White ${c.k} K` : `Colour ${c.h}°, ${c.s}%`;
+    f.querySelector('button').onclick = () => api('/api/color/delete', {id: c.id}).then(() => poll().then(() => renderSettings(true))).catch(() => {});
+    ce.append(f);
+  }
+  if (!ce.children.length) ce.innerHTML = '<p class="info">None yet. Open a lamp (⋯) and tap + to save its current colour.</p>';
+  const re = $('remoteEdit'); re.innerHTML = '';
+  for (const r of state.remotes.filter(r => r.paired)) {
+    const f = document.createElement('div'); f.className = 'field';
+    f.innerHTML = `<span style="flex:none">Remote ${r.id + 1}${r.online ? '' : ' (asleep)'}</span><select></select>`;
+    const sel = f.querySelector('select');
+    sel.append(new Option('All lamps', -1));
+    for (const g of state.groups) sel.append(new Option(g.name, g.id));
+    sel.value = r.group;
+    sel.onchange = () => api('/api/remote/group', {id: r.id, group: sel.value}).then(() => toast('Remote updated')).catch(() => {});
+    re.append(f);
+  }
+  if (!re.children.length) re.innerHTML = '<p class="info">No remotes paired. Optional: pair a BILRESA as remote1 over USB.</p>';
+  hubInfo();
+}
+function hubInfo() {
+  const h = state.hub, roles = ['disabled', 'detached', 'child', 'router', 'leader'];
+  $('hubInfo').innerHTML = `Thread: ${roles[h.thread] || h.thread}, channel ${h.threadChannel}<br>Wi-Fi: channel ${h.wifiChannel}, signal ${h.rssi} dBm<br>Free memory: ${Math.round(h.heap / 1024)} KB<br>Address: ${location.host}`;
+}
+$('gear').onclick = () => { if (!state) return; renderSettings(true); $('settings').showModal(); };
+$('close').onclick = () => $('settings').close();
+poll();
+</script>
+</body>
+</html>

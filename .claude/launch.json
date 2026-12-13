@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "mock-hub",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": ["scripts/mock-server.py", "--port", "8080", "--paired", "5"],
+      "port": 8080
+    }
+  ]
+}

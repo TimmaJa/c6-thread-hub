@@ -1,61 +1,156 @@
 <!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>C6 IKEA Hub · Setup</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="protocol.js" defer></script><script src="setup.js" defer></script>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Light hub – USB setup</title>
+<style>
+body{font:15px/1.5 -apple-system,"Segoe UI",Roboto,sans-serif;background:#141210;color:#f3ede6;max-width:860px;margin:0 auto;padding:24px}
+h1{margin:0 0 4px}h2{font-size:17px;margin:26px 0 8px}
+p,li{color:#c9c0b5}
+.card{background:#1f1c19;border:1px solid #3a352f;border-radius:16px;padding:16px;margin:12px 0}
+button,input,select{font:inherit;color:inherit;background:#2a2622;border:1px solid #3a352f;border-radius:10px;padding:8px 12px}
+button{cursor:pointer}button:disabled{opacity:.4;cursor:default}
+.primary{background:#f2b45a;color:#1b1206;border-color:#f2b45a}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}
+table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:5px 8px;border-bottom:1px solid #3a352f}
+.ok{color:#7bc47f}.bad{color:#e0705a}.muted{color:#a39a8f}
+pre{background:#0c0b0a;border:1px solid #3a352f;border-radius:12px;padding:10px;height:280px;overflow:auto;font-size:12px;white-space:pre-wrap}
+a{color:#f2b45a}
+</style>
 </head>
 <body>
-<main>
-  <header><div class="eyebrow">C6 IKEA HUB · LOCAL CONTROL</div><h1>Four devices.<br>One little hub.</h1>
-    <p class="intro">Pair your bulb and three remotes over USB. Then put them where you want them and let the ESP do the rest.</p>
-    <div class="tags"><span>No smart-home account</span><span>No Wi-Fi password</span><span>No always-on PC</span></div>
-  </header>
-  <section class="card connect-card" aria-labelledby="connect-title">
-    <div class="step">01</div><div class="section-body"><h2 id="connect-title">Connect your ESP</h2>
-      <p>Use desktop Chrome or Edge. Connect the <strong>native USB</strong> socket to your computer with a data cable. Keep the bulb powered and all remotes nearby.</p>
-      <p class="small">Already flashed? Start here. New board? <a href="install.html">Install the firmware first →</a></p>
-      <div class="actions"><button id="connect">Connect ESP</button><button id="disconnect" class="secondary" disabled>Disconnect</button></div>
-      <div id="connection" class="notice" role="status" aria-live="polite">Waiting for a USB connection.</div>
-      <div id="unsupported" class="notice error" hidden>USB setup needs a desktop browser with Web Serial and HTTPS or localhost. Use Chrome or Edge, or follow the console guide.</div>
-    </div>
-  </section>
-  <section class="card" aria-labelledby="pair-title">
-    <div class="step">02</div><div class="section-body"><h2 id="pair-title">Pair one device at a time</h2>
-      <p>Each device joins this ESP’s own network. Start with the bulb, then add the remotes. Use the printed <strong>Matter number</strong>, not IKEA’s direct-pairing procedure.</p>
-      <div id="devices" class="device-grid"></div>
-      <div id="pair-message" class="notice" role="status" aria-live="polite">Connect the ESP to begin. Device numbers stay in this page’s memory and are sent only over USB.</div>
-    </div>
-  </section>
-  <section class="card" aria-labelledby="test-title">
-    <div class="step">03</div><div class="section-body"><h2 id="test-title">Try the light and the remotes</h2>
-      <p>Use these buttons to check the bulb. Then test <strong>each</strong> remote yourself.</p>
-      <div class="actions"><button class="control" data-command="on" disabled>Light on</button><button class="control secondary" data-command="off" disabled>Light off</button><button class="control secondary" data-command="color next" disabled>Next colour</button></div>
-      <label class="brightness" for="brightness">Brightness <output id="brightness-value">50%</output></label>
-      <input id="brightness" type="range" min="1" max="100" value="50" disabled>
-      <p id="capabilities" class="small">Bulb capabilities will appear after pairing.</p>
-      <table><thead><tr><th>On any remote</th><th>Upper button</th><th>Lower button</th></tr></thead><tbody><tr><td>Tap once</td><td>On</td><td>Off</td></tr><tr><td>Double-press</td><td>Next colour</td><td>Previous colour</td></tr><tr><td>Hold, then release</td><td>Brighter</td><td>Dimmer</td></tr></tbody></table>
-      <div id="tests" class="test-list"></div>
-      <div id="test-status" class="notice" role="status" aria-live="polite">Pair all four devices before finishing.</div>
-    </div>
-  </section>
-  <section class="card finish-card" aria-labelledby="finish-title">
-    <div class="step">04</div><div class="section-body"><h2 id="finish-title">Put everything in its place</h2>
-      <p id="finish-summary">Finish pairing and check all three remotes first.</p>
-      <ol><li>Disconnect this page and unplug the ESP from the computer.</li><li>Power the ESP from a USB charger through its <strong>UART / USB-UART socket</strong>. That was the reliable charger-power socket on the tested board.</li><li>Keep the bulb powered. Move the remotes to the door, desk and bedside.</li><li>Allow up to 90 seconds for reconnection. Two bulb flashes indicate that the hub is ready. Pressing a remote during startup skips those flashes.</li><li>Test all three remotes again in their final locations.</li></ol>
-      <p class="small">Pairings survive power loss. Keep the ESP within Thread radio range. The tested firmware supports one KAJPLATS bulb and three two-button BILRESAs; it doesn’t need this page after setup.</p>
-    </div>
-  </section>
-  <details class="card diagnostic"><summary>Connection help and diagnostics</summary>
-    <p>If no firmware status appears, check the native USB socket, close other serial monitors and press the ESP’s RESET button once. Keep a sleepy remote awake during pairing.</p>
-    <button id="refresh" class="secondary" disabled>Refresh status</button>
-    <p class="small">Only selected hub messages are shown. Matter numbers are hidden. No logs or codes are uploaded.</p>
-    <pre id="diagnostics" aria-label="Hub diagnostics"></pre>
-    <a href="../docs/QUICKSTART.md">Console setup instructions</a>
-  </details>
-  <footer>Open firmware · USB setup · Your devices stay local<br><a href="https://github.com/PostmanB/c6-ikea-matter-hub">Source and build instructions</a></footer>
-</main>
+<h1>Light hub – USB setup</h1>
+<p>Use desktop Chrome or Edge. Connect the board's <b>native USB</b> socket (the one that is not labelled UART) with a data cable. Close <code>idf.py monitor</code> or any other serial program first.</p>
+<p id="unsupported" class="bad" hidden>This browser has no Web Serial. Open this file in Chrome or Edge.</p>
+
+<div class="card">
+  <div class="row"><button class="primary" id="connect">Connect to hub</button><button id="status" disabled>Refresh status</button><span id="conn" class="muted">Not connected</span></div>
+</div>
+
+<h2>1. Wi-Fi</h2>
+<div class="card">
+  <p>The hub joins this network to serve the phone app. Only 2.4 GHz networks work. The hub restarts after saving.</p>
+  <div class="row"><input id="ssid" placeholder="Network name" size="22"><input id="pass" type="password" placeholder="Password" size="22"><button id="wifi" disabled>Save Wi-Fi</button></div>
+  <p id="url" class="muted">App address appears here once connected.</p>
+</div>
+
+<h2>2. Pair lamps (and optionally a remote)</h2>
+<div class="card">
+  <ol>
+    <li>Pair one device at a time, lamp1 first. Keep it close to the hub.</li>
+    <li>Factory-reset the lamp: switch it off and on 6 times quickly, ending on. It blinks.</li>
+    <li>Type the 11-digit Matter number printed on the lamp or its box, then press Pair. It takes up to 2 minutes.</li>
+    <li>Remote (BILRESA): hold the system button in the battery compartment for 10 s until the red LED stops blinking.</li>
+  </ol>
+  <div class="row"><select id="slot"></select><input id="code" type="password" inputmode="numeric" placeholder="Matter number" size="22" autocomplete="off"><button id="pair" disabled>Pair</button></div>
+  <table id="devices"><tr><th>Slot</th><th>Paired</th><th>Connected</th></tr></table>
+</div>
+
+<h2>3. Test</h2>
+<div class="card">
+  <div class="row"><button data-cmd="set all on" disabled>All on</button><button data-cmd="set all off" disabled>All off</button><button data-cmd="set all level=20" disabled>20%</button><button data-cmd="set all level=100" disabled>100%</button><button data-cmd="set all kelvin=2200" disabled>Warm</button><button data-cmd="set all hue=280 sat=90" disabled>Purple</button></div>
+</div>
+
+<h2>Log</h2>
+<pre id="log"></pre>
+<p class="muted">Pairing codes are hidden in this log. Thread channel and Wi-Fi channel are shown by “Refresh status”; if lamps react slowly, run <code>matter esp hub channel 25</code> <i>before</i> pairing anything.</p>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const slots = ['lamp1', 'lamp2', 'lamp3', 'lamp4', 'lamp5', 'remote1', 'remote2'];
+const devices = Object.fromEntries(slots.map(s => [s, {paired: false, live: false}]));
+let port, writer, reading = false, secrets = new Set();
+for (const s of slots) $('slot').append(new Option(s, s));
+if (!('serial' in navigator)) { $('unsupported').hidden = false; $('connect').disabled = true; }
+
+function log(line) {
+  let text = line;
+  for (const s of secrets) if (s) text = text.split(s).join('[hidden]');
+  const pre = $('log');
+  pre.textContent += text + '\n';
+  if (pre.textContent.length > 60000) pre.textContent = pre.textContent.slice(-40000);
+  pre.scrollTop = pre.scrollHeight;
+}
+function renderDevices() {
+  const t = $('devices');
+  t.innerHTML = '<tr><th>Slot</th><th>Paired</th><th>Connected</th></tr>';
+  for (const s of slots) {
+    const d = devices[s], r = t.insertRow();
+    r.insertCell().textContent = s;
+    r.insertCell().innerHTML = d.paired ? '<span class="ok">yes</span>' : '<span class="muted">no</span>';
+    r.insertCell().innerHTML = d.paired ? (d.live ? '<span class="ok">yes</span>' : '<span class="bad">not yet</span>') : '';
+  }
+}
+function parse(raw) {
+  const line = raw.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').replace(/\r/g, '');
+  if (!line.trim()) return;
+  log(line);
+  let m;
+  if ((m = line.match(/hub: (lamp\d|remote\d) node=0x[0-9a-f]+ paired=(\d) onEP=\d+ offEP=\d+ listening=(\d)/))) {
+    devices[m[1]] = {paired: m[2] === '1', live: m[3] === '1'}; renderDevices();
+  }
+  if ((m = line.match(/hub: (lamp\d|remote\d) commissioned and persisted/))) { devices[m[1]].paired = true; renderDevices(); }
+  if ((m = line.match(/(lamp\d) state subscribed|hub: (remote\d) listening/))) { devices[m[1] || m[2]].live = true; renderDevices(); }
+  if ((m = line.match(/App: (http:\/\/[0-9.]+\/)/))) $('url').innerHTML = `Phone app: <a href="${m[1]}" target="_blank">${m[1]}</a> or <a href="http://lights.local/" target="_blank">http://lights.local/</a>. Open it on the phone in Safari, then Share → Add to Home Screen.`;
+}
+async function readLoop() {
+  reading = true;
+  const decoder = new TextDecoderStream();
+  port.readable.pipeTo(decoder.writable).catch(() => {});
+  const reader = decoder.readable.getReader();
+  let buffer = '';
+  try {
+    while (reading) {
+      const {value, done} = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split('\n');
+      buffer = lines.pop();
+      lines.forEach(parse);
+    }
+  } catch (e) { log('Read stopped: ' + e.message); }
+  setConnected(false);
+}
+async function send(cmd) {
+  if (!writer) return;
+  await writer.write(new TextEncoder().encode('matter esp hub ' + cmd + '\r\n'));
+}
+function setConnected(on) {
+  $('conn').textContent = on ? 'Connected' : 'Not connected';
+  $('conn').className = on ? 'ok' : 'muted';
+  for (const b of document.querySelectorAll('button:not(#connect)')) b.disabled = !on;
+}
+$('connect').onclick = async () => {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({baudRate: 115200});
+    writer = port.writable.getWriter();
+    setConnected(true);
+    readLoop();
+    await new Promise(r => setTimeout(r, 400));
+    await writer.write(new TextEncoder().encode('\r\n'));
+    await send('status');
+  } catch (e) { log('Connect failed: ' + e.message); }
+};
+$('status').onclick = () => send('status');
+$('wifi').onclick = () => {
+  const ssid = $('ssid').value, pass = $('pass').value;
+  if (!ssid) return alert('Enter the network name');
+  if (/["\\]/.test(ssid + pass)) return alert('Quotes and backslashes are not supported here; use the console.');
+  secrets.add(pass);
+  send(`wifi "${ssid}" "${pass}"`);
+  log('Saved Wi-Fi; the hub restarts. Press "Refresh status" in ~40 s.');
+};
+$('pair').onclick = () => {
+  const code = $('code').value.replace(/[\s-]/g, '');
+  if (!/^(\d{11}|\d{21}|MT:[0-9A-Z.\-]+)$/.test(code)) return alert('Enter the 11- or 21-digit Matter number (or the MT: QR text).');
+  secrets.add(code); $('code').value = '';
+  send(`pair ${$('slot').value} ${code}`);
+};
+for (const b of document.querySelectorAll('[data-cmd]')) b.onclick = () => send(b.dataset.cmd);
+renderDevices();
+</script>
 </body>
 </html>

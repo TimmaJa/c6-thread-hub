@@ -1,0 +1,5 @@
+## mDNS for http://lights.local/. esp_matter already depends on this component
+## (1.13.1 in dependencies.tested.lock); declaring it here makes it a direct
+## requirement of main so <mdns.h> resolves.
+dependencies:
+  espressif/mdns: ">=1.13.1"

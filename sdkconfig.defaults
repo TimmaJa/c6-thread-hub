@@ -39,6 +39,8 @@ CONFIG_OPENTHREAD_CUSTOM_HEADER_PATH="main"
 CONFIG_OPENTHREAD_CUSTOM_HEADER_FILE_NAME="esp_ot_custom_config.h"
 CONFIG_USE_MINIMAL_MDNS=n
 CONFIG_ENABLE_EXTENDED_DISCOVERY=y
+# Matter itself stays Thread-only: CHIP must not manage Wi-Fi. The application
+# starts its own Wi-Fi station purely for the web app (see main/web.cpp).
 CONFIG_ENABLE_WIFI_STATION=n
 CONFIG_WIFI_NETWORK_COMMISSIONING_DRIVER=n
 CONFIG_LWIP_IPV6_AUTOCONFIG=n
@@ -46,3 +48,28 @@ CONFIG_LWIP_IPV6_NUM_ADDRESSES=8
 CONFIG_LWIP_MULTICAST_PING=y
 CONFIG_MBEDTLS_HKDF_C=y
 CONFIG_LOG_DEFAULT_LEVEL_INFO=y
+
+# --- Additions for the five-lamp web hub ---------------------------------
+# Single 2.4 GHz radio shared by Wi-Fi, Thread and BLE (software coexistence).
+CONFIG_ESP_WIFI_ENABLED=y
+CONFIG_ESP_COEX_SW_COEXIST_ENABLE=y
+CONFIG_IEEE802154_PENDING_TABLE_SIZE=32
+# Keep Wi-Fi's RAM footprint small; the Matter controller needs the heap.
+CONFIG_ESP_WIFI_STATIC_RX_BUFFER_NUM=4
+CONFIG_ESP_WIFI_DYNAMIC_RX_BUFFER_NUM=10
+CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=12
+CONFIG_ESP_WIFI_AMPDU_TX_ENABLED=n
+CONFIG_ESP_WIFI_AMPDU_RX_ENABLED=n
+CONFIG_ESP_WIFI_NVS_ENABLED=n
+CONFIG_LWIP_IPV4=y
+CONFIG_LWIP_MAX_SOCKETS=16
+CONFIG_HTTPD_MAX_URI_LEN=640
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_MDNS_MAX_SERVICES=2
+# Measured on hardware: with Wi-Fi + 5 lamps the minimum free heap fell
+# to ~38 KB. Keep the Wi-Fi driver's code in flash instead of RAM (~40 KB more heap);
+# a lighting web app does not need the extra Wi-Fi throughput.
+CONFIG_ESP_WIFI_IRAM_OPT=n
+CONFIG_ESP_WIFI_EXTRA_IRAM_OPT=n
+CONFIG_ESP_WIFI_RX_IRAM_OPT=n
+CONFIG_ESP_WIFI_SLP_IRAM_OPT=n

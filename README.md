@@ -1,95 +1,137 @@
-# C6 IKEA Matter Hub
+# C6 Thread Hub: a €10 IKEA KAJPLATS hub on an ESP32-C6
 
-One ESP32-C6. One KAJPLATS bulb. Three BILRESA remotes. Local On/Off, brightness
-and colour control, with no always-on computer or smart-home hub.
+**A DIRIGERA alternative for IKEA KAJPLATS bulbs (and other Matter-over-Thread lights),
+running on one small ESP32-C6 board. No IKEA hub, no account, no cloud.**
 
-**Working experimental prototype:** tested on an ESP32-C6-DevKitC-1 with 8 MB
-flash, a KAJPLATS E27 1055 lm RGB+white bulb and three two-button BILRESAs. All
-three remotes worked together after a charger power cycle. Use the board's
-**UART / USB-UART socket for charger power**; native-socket charger startup was
-intermittent. Long-term reliability and other models are not verified.
+The board runs its own Thread network, pairs the bulbs over Matter, and serves a small web
+app on your home Wi-Fi with rooms, scenes and colours. iPhone widgets work through Shortcuts.
 
-## Set one up
+<!-- TODO before publishing: add photos -->
+<!-- ![The hub on its charger](docs/images/hub.jpg) -->
+<!-- ![The phone app](docs/images/app.png) -->
 
-- **[USB setup wizard](https://postmanb.github.io/c6-ikea-matter-hub/setup/)** —
-  pair the bulb and remotes, see device status, and test the light.
-- **[First-install page](https://postmanb.github.io/c6-ikea-matter-hub/setup/install.html)** —
-  install on a new 8 MB ESP32-C6 board. This erases that board's previous data.
-- **[Windows quick start and console fallback](docs/QUICKSTART.md)** —
-  hardware, pairing, charger power, offline setup and troubleshooting.
+Based on [PostmanB/c6-ikea-matter-hub](https://github.com/PostmanB/c6-ikea-matter-hub), which
+proved that a single ESP32-C6 can pair IKEA's Matter-over-Thread devices on its own. This
+fork adds five lamp slots, Wi-Fi, the phone app, rooms, scenes and saved colours.
 
-Use desktop Chrome or Edge with a USB data cable. First installation uses
-UART/USB-UART; device setup uses native USB. Pair devices one at a time, then
-move the ESP to charger power and place the remotes where they belong. Pairings
-survive power loss. Do not reinstall an already paired hub just to reconnect it.
+## What it does
 
-| Remote gesture | Upper button | Lower button |
-| --- | --- | --- |
-| Tap | On | Off |
-| Hold, then release | Brighten | Dim |
-| Double-press | Next colour / white tone | Previous colour / white tone |
+- Controls up to **5 Matter-over-Thread lights**, such as IKEA KAJPLATS (colour + white).
+- Phone web app at `http://lights.local/`: on/off, brightness, white temperature, colour,
+  rooms, scenes and saved colours. Add it to your home screen and it feels like an app.
+- **iPhone widgets, Control Center buttons and Siri** through Shortcuts
+  ([docs/WIDGETS.md](docs/WIDGETS.md)).
+- A simple HTTP API, so anything on your Wi-Fi can switch the lights.
+- Everything stays in your home.
 
-The palette includes four white temperatures and red, green, blue, purple and
-pink. The firmware reads the bulb's actual supported features and limits.
-Two bulb flashes indicate startup readiness; a remote press during startup
-cancels the flashes so the requested control takes priority.
+## What you need
 
-## How a single C6 works
+| | What | Notes |
+|---|---|---|
+| Board | **ESP32-C6 with at least 8 MB flash** and two USB-C sockets | e.g. Waveshare ESP32-C6-DEV-KIT-N16-M, about €10-15 |
+| Cable | USB-C **data** cable | Only for installing. Charge-only cables won't work. |
+| Power | Any USB phone charger + cable | Runs the hub 24/7 |
+| Lights | Matter-over-Thread bulbs | e.g. IKEA KAJPLATS. Keep the pairing codes! |
+| Computer | Mac, Linux or Windows | For the one-time install, about 10 GB free |
+| Wi-Fi | A 2.4 GHz network | Almost every home router has one |
 
-The ESP creates an isolated Thread network, runs its own SRP/DNS-SD services and
-acts as the Matter commissioner/controller. Devices join its own Matter fabric.
-A border router is unnecessary for traffic that stays inside this Thread network.
-Wi-Fi is disabled. USB is needed for setup and diagnostics, not daily operation.
+More on boards, cables and which devices work: [docs/HARDWARE.md](docs/HARDWARE.md).
 
-BILRESA exposes Generic Switch events. The observed two-button descriptor does
-not provide the Binding/OnOff-client combination needed for direct bulb commands.
-The ESP subscribes to all three remotes and relays acknowledged, idempotent
-commands to the bulb. This preserves all three remotes on one fabric instead
-of replacing the bulb's IKEA direct pairing each time.
+## How to install
 
-This combination requires SDK patches; it is not an unmodified Espressif
-single-C6 controller example. See the architectural investigation, pinned
-versions, limitations and source links in [the development guide](docs/DEVELOPMENT.md).
+- **Let Claude do it (easiest).** Install [Claude Code](https://claude.com/claude-code), open
+  this folder in it, plug in the board and paste the prompt from
+  [docs/CLAUDE-PROMPT.md](docs/CLAUDE-PROMPT.md). Claude installs the tools, builds, flashes
+  and pairs your lamps one by one, and tells you when to plug something in.
+- **Do it yourself.** Follow [docs/GUIDE.md](docs/GUIDE.md).
 
-## What is included
+The first time takes about an hour, mostly downloading and building. After that it's 2-3
+minutes per lamp.
 
-- Complete ESP-IDF/ESP-Matter source and reproducible SDK patches.
-- Tested generic firmware, individual flash images, SHA-256 manifest and merged
-  browser-install image. These contain **no commissioned device identity,
-  Thread dataset, owner's Matter numbers or flash backups**.
-- Local USB browser wizard with pairing status, On/Off, brightness/colour tests,
-  diagnostics and console fallback. The pairing page has no analytics, remote
-  API calls or browser storage. The separate installer loads pinned
-  [ESP Web Tools](https://esphome.github.io/esp-web-tools/) from unpkg.com.
-- Persistent random fabric identity/IPK, Thread dataset, endpoints, pairings and
-  ICD registrations; three remote subscriptions reconnect after restart.
-- Offline production PAA roots and enabled device attestation.
-- Charger-safe console/log guards, bounded startup traces, duplicate-event
-  suppression and finite held-button dimming with a 15-second safety limit.
+## What works
 
-Each new board creates its own random credentials. Runtime stays local;
-Internet is used only to download the project or browser-installer dependencies.
-The pairing wizard also works from localhost after downloading the repository.
+- Pairing up to 5 bulbs over Bluetooth, in about 10-30 seconds each
+- On/off, brightness, white temperature and colour from the app, widgets and the API
+- Rooms, scenes, lamp names and saved colours, stored on the hub
+- Wi-Fi and Thread running on the same chip at the same time
+- Lamps and the hub reconnect on their own after a power cut
 
-## Build or contribute
+## Should work, not tested yet
 
-The tested SDKs are **ESP-IDF v5.5.5** and ESP-Matter release/v1.5 at
-`ae9001236dddd3f5fd953bed1c4f483c1b9beba3`, with connectedhomeip at
-`392b307067a10514615ea4fbd3edae5da5b25133`. On Windows, use WSL Ubuntu 24.04;
-[the development guide](docs/DEVELOPMENT.md) includes build and flashing steps.
-Prebuilt firmware lets friends skip installing the SDKs.
+- Other ESP32-C6 boards with 8 MB flash or more
+- Matter-over-Thread lights from other brands (same standard)
+- Installing from Windows or Linux (scripts are there)
+- IKEA BILRESA remotes (supported by the upstream code)
 
-Run the setup-protocol regression tests with Node.js:
+Tried one of these? An issue or pull request saying it works (or doesn't) helps others.
 
-```text
-node --test tests/protocol.test.js tests/release.test.js
+## Ideas and room to grow
+
+- **More devices.** Five bulbs and Wi-Fi leave about 100 KB of memory free, and each lamp
+  costs roughly 1-1.5 KB. The real limit is the number of Matter connections, so around
+  10-15 devices on one board looks realistic after raising the slot count in the code.
+- **Other IKEA Matter devices**, such as plugs, should fit the lamp code with small changes.
+  Sensors would need new code to read and show their data.
+- **Old IKEA TRÅDFRI (Zigbee) devices** don't work: they use a different radio protocol.
+  That would need a second ESP32 as a Zigbee radio next to this hub.
+- **A second board as a dedicated Thread radio** would make Wi-Fi and Thread more robust
+  under heavy load. See [docs/HARDWARE.md](docs/HARDWARE.md#two-boards).
+
+Espressif doesn't officially recommend running Wi-Fi and Thread on one chip under heavy
+load, because they share an antenna. For a handful of lights it works well, but this is a
+hobby project, not a product.
+
+## Using it
+
+- **App:** open `http://lights.local/` on your phone (or the IP address the hub shows).
+  In Safari: **Share → Add to Home Screen**.
+- **Rooms and scenes:** gear icon in the app.
+- **Saved colours:** open a lamp with **⋯**, pick a colour, tap **+**.
+- **Widgets and Siri:** [docs/WIDGETS.md](docs/WIDGETS.md).
+
+### HTTP API
+
+```
+GET  /api/state
+GET  /api/set?target=all|lamp:0..4|group:0..5&on=0|1&toggle=1&level=0..100&kelvin=2200..6500&hue=0..359&sat=0..100
+GET  /api/scene/apply?id=N
+POST /api/scene/save?id=N&name=...         POST /api/scene/delete?id=N
+POST /api/group/save?id=N|-1&name=...&members=<bitmask>   POST /api/group/delete?id=N
+POST /api/lamp/rename?id=N&name=...
+POST /api/color/save?kelvin=N  or  ?hue=N&sat=N           POST /api/color/delete?id=N
 ```
 
-See [VALIDATION.md](VALIDATION.md) for measured build sizes, hardware results,
-charger-power limitations and the separate validation status of the setup UI.
-The USB wizard and browser installer still need an end-to-end run on a fresh
-friend's board; their UI/protocol checks do not establish that hardware result.
+There is no password: anyone on your Wi-Fi can switch the lights. Don't expose the hub to
+the internet.
 
-Project source is licensed under [Apache-2.0](LICENSE). Third-party SDK code and
-public attestation certificates retain their respective terms; see
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+### Console commands
+
+With the board on your computer's native USB port (`python scripts/hub.py ...` does this for you):
+
+```
+matter esp hub status
+matter esp hub pair lamp1..lamp5 <11-digit code>
+matter esp hub set all|lamp1|group1 on|off|toggle level=50 kelvin=2700 hue=200 sat=80
+matter esp hub wifi "NETWORK" "PASSWORD" | wifi on | wifi off | wifi status
+matter esp hub channel 11..26     # Thread channel, only before anything is paired
+matter esp hub remove <slot>      # unpair a device that is still reachable
+matter esp hub forget <slot>      # drop a device that was already factory reset
+```
+
+## Trying the app without hardware
+
+`python3 scripts/mock-server.py` runs a fake hub on `http://localhost:8080/` with the real
+app, so you can try it or change the design before you have a board.
+
+## License and credits
+
+Apache-2.0, the same as the upstream project. The original work is by
+[PostmanB](https://github.com/PostmanB/c6-ikea-matter-hub); see `LICENSE`,
+`THIRD_PARTY_NOTICES.md` and `docs/upstream-*.md`.
+
+Changed in this fork: the lamp engine (`main/lamps.cpp`), settings storage
+(`main/store.cpp`), Wi-Fi, HTTP API and phone app (`main/web.cpp`, `main/web/`), console
+commands (`main/hub.cpp`), build settings, scripts and docs.
+
+Not affiliated with IKEA or Espressif. KAJPLATS, DIRIGERA, TRÅDFRI and BILRESA are IKEA
+product names, used here only to describe compatibility.

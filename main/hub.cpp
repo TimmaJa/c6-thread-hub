@@ -1,10 +1,18 @@
+// Local ESP32-C6 Matter-over-Thread hub for up to five lamps and two remotes,
+// with a Wi-Fi web app. Derived from hub.cpp in PostmanB/c6-ikea-matter-hub
+// (Apache-2.0). Changes: five lamp slots and two remote slots, group-based
+// remote actions, migration of PostmanB pairings, Wi-Fi/web/console commands.
 #include "credentials.h"
-#include "lighting.h"
+#include "lamps.h"
+#include "slots.h"
+#include "store.h"
+#include "web.h"
 #include <algorithm>
 #include <array>
-#include <cstring>
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <memory>
 #include <new>
 #include <esp_heap_caps.h>
@@ -15,14 +23,15 @@
 #include <esp_matter_controller_pairing_command.h>
 #include <esp_openthread.h>
 #include <esp_openthread_lock.h>
-#include <esp_timer.h>
 #include <esp_system.h>
+#include <esp_timer.h>
 #include <driver/usb_serial_jtag.h>
 #include <nvs.h>
 #include <nvs_flash.h>
 #include <openthread/dataset.h>
 #include <openthread/dataset_ftd.h>
 #include <openthread/ip6.h>
+#include <openthread/link.h>
 #include <openthread/srp_server.h>
 #include <openthread/thread.h>
 #include <openthread/thread_ftd.h>
@@ -39,103 +48,53 @@ using namespace chip::app;
 namespace ctrl = esp_matter::controller;
 static const char *TAG = "hub";
 static constexpr ClusterId kSwitch = 0x003b, kDescriptor = 0x001d, kOnOff = 6;
-static constexpr EventId kInitialPress = 1;
-static const char *names[] = { "bulb", "door", "desk", "bedside" };
+const char *const kSlotNames[kSlots] = {"lamp1", "lamp2", "lamp3", "lamp4", "lamp5", "remote1", "remote2"};
 static int64_t seconds() { return esp_timer_get_time() / 1000000; }
 static auto &commissioner() { return *ctrl::matter_controller_client::get_instance().get_commissioner(); }
 
-// Slot addresses stay stable for the lifetime of every asynchronous callback.
+// Same layout as PostmanB's record, so migrated blobs stay valid.
 struct Record {
     uint32_t version = 1;
     uint8_t paired = 0;
     uint8_t reserved = 0;
     EndpointId on = kInvalidEndpointId, off = kInvalidEndpointId;
 };
-static std::array<Record, 4> records;
+static std::array<Record, kSlots> records;
 static nvs_handle_t store;
 static bool storageHealthy = true;
 static int pairingSlot = -1;
 static int64_t discoveryDeadline = 0;
-static int desired = -1, sent = -1;
-static bool sending = false;
-static uint8_t commandAttempts = 0;
-static int64_t commandDue = 0;
-enum class ReadySignal { Waiting, Flashing, Done, Cancelled, Failed };
-static ReadySignal readySignal = ReadySignal::Waiting;
-static unsigned readyStep = 0;
-static int64_t readyCommandDue = 0;
-static const char *readySignalName() {
-    switch (readySignal) {
-    case ReadySignal::Waiting: return "waiting";
-    case ReadySignal::Flashing: return "flashing";
-    case ReadySignal::Done: return "done";
-    case ReadySignal::Cancelled: return "skipped by user command";
-    case ReadySignal::Failed: return "bulb unavailable";
-    }
-    return "unknown";
-}
-static constexpr NodeId nodeFor(int slot) { return 0x100 + slot; }
-
-// Ten bounded snapshots per boot let us diagnose charger operation after the
-// next power cycle. This is not a continuously written flash log.
-struct BootTrace {
-    uint32_t version = 1, boot = 0, reset = 0, stage = 0, uptime = 0;
-    uint32_t host = 0, role = 0, srp = 0, paired = 0, listening = 0;
-    uint32_t buttons[3]{}, acknowledged = 0, failed = 0;
-};
-static BootTrace trace;
-static unsigned traceSample = 0;
-static constexpr uint32_t traceTimes[] = {5, 15, 30, 45, 60, 90, 120, 180, 240, 300};
-static vprintf_like_t consolePrinter = &vprintf;
-static int connectedLog(const char *format, va_list args) {
-    // A charger has no USB host to drain diagnostic output.
-    return usb_serial_jtag_is_connected() ? consolePrinter(format, args) : 0;
-}
-static void saveTrace() {
-    trace.uptime = static_cast<uint32_t>(seconds());
-    trace.host = usb_serial_jtag_is_connected();
-    esp_err_t err = nvs_set_blob(store, "boottrace", &trace, sizeof(trace));
-    if (err == ESP_OK) err = nvs_commit(store);
-    if (err != ESP_OK) ESP_LOGW(TAG, "Startup trace save failed: %s", esp_err_to_name(err));
-}
-static void traceStage(unsigned stage) { trace.stage = stage; saveTrace(); }
-static void printTrace(const char *label, const BootTrace &t) {
-    ESP_LOGI(TAG, "%s boot=%lu reset=%lu stage=%lu uptime=%lu host=%lu role=%lu SRP=%lu paired=0x%lx listening=0x%lx buttons=%lu/%lu/%lu ack=%lu fail=%lu",
-        label, (unsigned long)t.boot, (unsigned long)t.reset, (unsigned long)t.stage,
-        (unsigned long)t.uptime, (unsigned long)t.host, (unsigned long)t.role,
-        (unsigned long)t.srp, (unsigned long)t.paired, (unsigned long)t.listening,
-        (unsigned long)t.buttons[0], (unsigned long)t.buttons[1], (unsigned long)t.buttons[2],
-        (unsigned long)t.acknowledged, (unsigned long)t.failed);
-}
 
 static bool save(int slot) {
-    esp_err_t err = nvs_set_blob(store, names[slot], &records[slot], sizeof(Record));
+    esp_err_t err = nvs_set_blob(store, kSlotNames[slot], &records[slot], sizeof(Record));
     if (err == ESP_OK) err = nvs_commit(store);
     if (err != ESP_OK) {
         storageHealthy = false;
-        ESP_LOGE(TAG, "Cannot persist %s: %s; pairing disabled", names[slot], esp_err_to_name(err));
+        ESP_LOGE(TAG, "Cannot persist %s: %s; pairing disabled", kSlotNames[slot], esp_err_to_name(err));
     }
     return err == ESP_OK;
 }
-static void cancelReadySignal() {
-    if (readySignal == ReadySignal::Waiting || readySignal == ReadySignal::Flashing) {
-        readySignal = ReadySignal::Cancelled;
-        desired = -1;
-        ESP_LOGI(TAG, "Startup flashes skipped for user control");
-    }
+
+uint8_t hub_paired_lamp_mask() {
+    uint8_t mask = 0;
+    for (int i = 0; i < kLamps; ++i)
+        if (records[i].paired && records[i].on != kInvalidEndpointId) mask |= 1u << i;
+    return mask;
 }
-static void requestState(bool on) {
-    if (!records[0].paired || records[0].on == kInvalidEndpointId) {
-        ESP_LOGW(TAG, "Bulb endpoint is not ready");
-        return;
-    }
-    // A real button press or console command always takes priority over the
-    // startup indication, including an indication waiting for sleepy remotes.
-    cancelReadySignal();
-    lighting_cancel();
-    desired = on ? 1 : 0;
-    commandAttempts = 0;
-    commandDue = seconds();
+bool hub_slot_paired(int slot) { return slot >= 0 && slot < kSlots && records[slot].paired; }
+bool hub_pairing_active() { return pairingSlot >= 0; }
+
+// The lamps a remote controls: its assigned group, or every paired lamp.
+static uint8_t remoteMask(int slot) {
+    const Config &c = store_config();
+    const uint8_t g = c.remoteGroup[slot - kLamps];
+    const uint8_t members = g < kGroups && c.groups[g].used ? c.groups[g].members : 0xff;
+    return members & hub_paired_lamp_mask();
+}
+static void remoteSwitch(int slot, bool on) {
+    LampTarget t;
+    t.on = on ? 1 : 0;
+    lamps_apply(remoteMask(slot), t);
 }
 
 class Peer final : public ReadClient::Callback {
@@ -169,18 +128,17 @@ public:
         if (err != CHIP_NO_ERROR) connectionError(err);
     }
     void connectionError(CHIP_ERROR error) {
-        ESP_LOGW(TAG, "%s connection: %s; wake remote to retry", names[slot], ErrorStr(error));
+        ESP_LOGW(TAG, "%s connection: %s; %s", kSlotNames[slot], ErrorStr(error),
+                 isLamp(slot) ? "is it powered?" : "wake remote to retry");
         busy = false;
         live = false;
         due = seconds() + 15;
     }
-    static void onFailed(void *ctx, const ScopedNodeId &, CHIP_ERROR error) {
-        static_cast<Peer *>(ctx)->connectionError(error);
-    }
+    static void onFailed(void *ctx, const ScopedNodeId &, CHIP_ERROR error) { static_cast<Peer *>(ctx)->connectionError(error); }
     static void onConnected(void *ctx, Messaging::ExchangeManager &mgr, const SessionHandle &session) {
         auto &p = *static_cast<Peer *>(ctx);
-        p.client.reset(new (std::nothrow) ReadClient(InteractionModelEngine::GetInstance(), &mgr,
-            p.buffered, p.discovery ? ReadClient::InteractionType::Read : ReadClient::InteractionType::Subscribe));
+        p.client.reset(new (std::nothrow) ReadClient(InteractionModelEngine::GetInstance(), &mgr, p.buffered,
+            p.discovery ? ReadClient::InteractionType::Read : ReadClient::InteractionType::Subscribe));
         if (!p.client) { p.connectionError(CHIP_ERROR_NO_MEMORY); return; }
         ReadPrepareParams params(session);
         if (p.discovery) {
@@ -203,15 +161,14 @@ public:
         CHIP_ERROR err = p.client->SendRequest(params);
         if (err != CHIP_NO_ERROR) p.connectionError(err);
     }
-    void OnAttributeData(const ConcreteDataAttributePath &path, TLV::TLVReader *reader,
-                         const StatusIB &status) override {
+    void OnAttributeData(const ConcreteDataAttributePath &path, TLV::TLVReader *reader, const StatusIB &status) override {
         if (!discovery) {
             if (reader && status.ToChipError() == CHIP_NO_ERROR && path.mClusterId == kSwitch && path.mAttributeId == 0xfffc) {
                 int button = path.mEndpointId == records[slot].on ? 0 : path.mEndpointId == records[slot].off ? 1 : -1;
                 uint32_t features;
                 if (button >= 0 && reader->Get(features) == CHIP_NO_ERROR) {
                     switchFeatures[button] = features;
-                    ESP_LOGI(TAG, "%s ep=%u Switch features=0x%lx", names[slot], path.mEndpointId, (unsigned long)features);
+                    ESP_LOGI(TAG, "%s ep=%u Switch features=0x%lx", kSlotNames[slot], path.mEndpointId, (unsigned long)features);
                 }
             }
             return;
@@ -223,9 +180,8 @@ public:
         auto it = clusters.begin();
         bool match = false;
         while (it.Next()) {
-            ESP_LOGI(TAG, "%s ep=%u server=0x%lx", names[slot], path.mEndpointId,
-                     static_cast<unsigned long>(it.GetValue()));
-            match |= it.GetValue() == (slot == 0 ? kOnOff : kSwitch);
+            ESP_LOGI(TAG, "%s ep=%u server=0x%lx", kSlotNames[slot], path.mEndpointId, static_cast<unsigned long>(it.GetValue()));
+            match |= it.GetValue() == (isLamp(slot) ? kOnOff : kSwitch);
         }
         if (it.GetStatus() != CHIP_NO_ERROR) { discoveryFailed = true; return; }
         if (match && std::find(endpoints.begin(), endpoints.begin() + count, path.mEndpointId) == endpoints.begin() + count) {
@@ -259,38 +215,35 @@ public:
         seen[button] = true;
         last[button] = header.mEventNumber;
         if (!live) return;
-        ESP_LOGI(TAG, "%s button ep=%u type=%lu count=%u event=%llu", names[slot], ep,
-                 (unsigned long)eventId, presses, static_cast<unsigned long long>(header.mEventNumber));
+        ESP_LOGI(TAG, "%s button ep=%u type=%lu count=%u event=%llu", kSlotNames[slot], ep, (unsigned long)eventId,
+                 presses, static_cast<unsigned long long>(header.mEventNumber));
+        const int source = slot - kLamps;
         if (eventId == 1) {
-            ++trace.buttons[slot - 1];
-            cancelReadySignal();
             // MultiPressComplete distinguishes a click from double press/hold.
-            if (!(switchFeatures[button] & 0x1c)) requestState(button == 0);
+            if (!(switchFeatures[button] & 0x1c)) remoteSwitch(slot, button == 0);
         } else if (eventId == 2) {
-            cancelReadySignal(); desired = -1;
-            lighting_hold(slot, button, true);
+            lamps_hold(remoteMask(slot), source, button == 0 ? 1 : -1, true);
         } else if (eventId == 3 || eventId == 4) {
-            lighting_hold(slot, button, false);
-            if (eventId == 3 && !(switchFeatures[button] & 0x10)) requestState(button == 0);
+            lamps_release(source);
+            if (eventId == 3 && !(switchFeatures[button] & 0x10)) remoteSwitch(slot, button == 0);
         } else if (eventId == 6 && presses == 1) {
-            requestState(button == 0);
+            remoteSwitch(slot, button == 0);
         } else if (eventId == 6 && presses == 2) {
-            requestState(true); // Make the selected colour visible, including from Off.
-            if (!lighting_color(button == 0 ? 1 : -1)) ESP_LOGW(TAG, "Bulb colour state not ready");
+            lamps_cycle_color(remoteMask(slot), source, button == 0 ? 1 : -1);
         }
     }
     void OnSubscriptionEstablished(SubscriptionId id) override {
         live = true;
-        ESP_LOGI(TAG, "%s listening (subscription=%lu)", names[slot], static_cast<unsigned long>(id));
+        ESP_LOGI(TAG, "%s listening (subscription=%lu)", kSlotNames[slot], static_cast<unsigned long>(id));
     }
     void OnError(CHIP_ERROR error) override {
-        if (slot > 0) { lighting_hold(slot, 0, false); lighting_hold(slot, 1, false); }
+        if (!isLamp(slot)) lamps_release(slot - kLamps);
         discoveryFailed = true;
         live = false;
-        ESP_LOGW(TAG, "%s interaction: %s", names[slot], ErrorStr(error));
+        ESP_LOGW(TAG, "%s interaction: %s", kSlotNames[slot], ErrorStr(error));
     }
     void OnDone(ReadClient *) override {
-        if (slot > 0) { lighting_hold(slot, 0, false); lighting_hold(slot, 1, false); }
+        if (!isLamp(slot)) lamps_release(slot - kLamps);
         live = busy = false;
         finished = true;
         due = seconds() + 2;
@@ -308,74 +261,30 @@ public:
             std::sort(endpoints.begin(), endpoints.begin() + count);
             auto &r = records[slot];
             // Only choose automatically when the descriptor is unambiguous.
-            if (slot == 0 && count == 1) {
+            if (isLamp(slot) && count == 1) {
                 r.on = endpoints[0];
                 save(slot);
-            } else if (slot != 0 && count == 2) {
+                ESP_LOGI(TAG, "%s endpoint %u", kSlotNames[slot], r.on);
+            } else if (!isLamp(slot) && count == 2) {
                 r.on = endpoints[0]; r.off = endpoints[1];
                 save(slot);
-                ESP_LOGI(TAG, "%s endpoints %u/%u; use map if buttons are reversed", names[slot], r.on, r.off);
+                ESP_LOGI(TAG, "%s endpoints %u/%u; use map if buttons are reversed", kSlotNames[slot], r.on, r.off);
             } else {
-                ESP_LOGW(TAG, "%s: %u matching endpoints; use map to select endpoints", names[slot], unsigned(count));
+                ESP_LOGW(TAG, "%s: %u matching endpoints; use map to select endpoints", kSlotNames[slot], unsigned(count));
                 due = seconds() + 30;
                 finished = false;
                 return;
             }
         }
         finished = false;
-        if (slot == 0 && records[0].on != kInvalidEndpointId) return;
-        begin(records[slot].on == kInvalidEndpointId || (slot != 0 && records[slot].off == kInvalidEndpointId));
+        // Lamps only need endpoint discovery here; lamps.cpp owns their state.
+        if (isLamp(slot) && records[slot].on != kInvalidEndpointId) return;
+        begin(records[slot].on == kInvalidEndpointId || (!isLamp(slot) && records[slot].off == kInvalidEndpointId));
     }
 };
-static Peer bulb(0), door(1), desk(2), bedside(3);
-static Peer *peers[] = { &bulb, &door, &desk, &bedside };
+static Peer peerStore[kSlots] = {Peer(0), Peer(1), Peer(2), Peer(3), Peer(4), Peer(5), Peer(6)};
 
-static void commandResult(CHIP_ERROR err) {
-    sending = false;
-    if (err == CHIP_NO_ERROR) {
-        ++trace.acknowledged;
-        if (desired == sent) desired = -1;
-        commandAttempts = 0;
-        commandDue = seconds();
-        ESP_LOGI(TAG, "Bulb acknowledged %s", sent ? "on" : "off");
-        if (readySignal == ReadySignal::Flashing) {
-            if (++readyStep == 4) {
-                readySignal = ReadySignal::Done;
-                ESP_LOGI(TAG, "READY: bulb acknowledged two startup flashes; all three remotes connected");
-            } else {
-                // Off -> On -> Off -> On, with a visible pause after each ACK.
-                desired = readyStep % 2;
-                commandDue = seconds() + 1;
-                readyCommandDue = esp_timer_get_time() + 1000000;
-            }
-        }
-    } else {
-        ++trace.failed;
-        ESP_LOGW(TAG, "Bulb command: %s", ErrorStr(err));
-        // On/Off may safely be retried; Toggle must not be retried blindly.
-        if (++commandAttempts >= 3) {
-            desired = -1;
-            ESP_LOGE(TAG, "Bulb unavailable after three attempts; press again to retry");
-            if (readySignal == ReadySignal::Flashing) readySignal = ReadySignal::Failed;
-        }
-        commandDue = seconds() + 2;
-    }
-}
-static void commandConnected(void *, Messaging::ExchangeManager &mgr, const SessionHandle &session) {
-    auto ok = [](const ConcreteCommandPath &, const StatusIB &, const DataModel::NullObjectType &) {
-        commandResult(CHIP_NO_ERROR);
-    };
-    auto fail = [](CHIP_ERROR error) { commandResult(error); };
-    CHIP_ERROR err;
-    if (sent)
-        err = Controller::InvokeCommandRequest(&mgr, session, records[0].on, Clusters::OnOff::Commands::On::Type{}, ok, fail);
-    else
-        err = Controller::InvokeCommandRequest(&mgr, session, records[0].on, Clusters::OnOff::Commands::Off::Type{}, ok, fail);
-    if (err != CHIP_NO_ERROR) commandResult(err);
-}
-static void commandFailed(void *, const ScopedNodeId &, CHIP_ERROR error) { commandResult(error); }
-static Callback::Callback<OnDeviceConnected> commandConnection(commandConnected, nullptr);
-static Callback::Callback<OnDeviceConnectionFailure> commandFailure(commandFailed, nullptr);
+bool hub_remote_live(int remote) { return remote >= 0 && remote < kRemotes && peerStore[kLamps + remote].live; }
 
 static void tick(intptr_t) {
     if (pairingSlot >= 0 && discoveryDeadline && seconds() >= discoveryDeadline) {
@@ -386,51 +295,23 @@ static void tick(intptr_t) {
         CHIP_ERROR err = commissioner().StopPairing(nodeFor(slot));
         if (err == CHIP_NO_ERROR) {
             pairingSlot = -1;
-            ESP_LOGW(TAG, "%s not found in pairing mode; ready to retry", names[slot]);
+            ESP_LOGW(TAG, "%s not found in pairing mode; ready to retry", kSlotNames[slot]);
         } else {
             ESP_LOGE(TAG, "Cannot stop discovery: %s; restart hub before retry", ErrorStr(err));
         }
     }
-    for (auto *p : peers) p->tick();
-    lighting_tick(records[0].paired ? records[0].on : kInvalidEndpointId,
-                  pairingSlot < 0 && !sending && desired < 0);
-    if (readySignal == ReadySignal::Waiting && pairingSlot < 0 && !sending && desired < 0 &&
-        records[0].paired && records[0].on != kInvalidEndpointId && lighting_ready() &&
-        door.live && desk.live && bedside.live) {
-        readySignal = ReadySignal::Flashing;
-        readyStep = 0;
-        readyCommandDue = 0;
-        desired = 0;
-        commandAttempts = 0;
-        commandDue = seconds();
-        ESP_LOGI(TAG, "All three remotes connected; flashing bulb twice for startup readiness");
-    }
-    if (traceSample < sizeof(traceTimes) / sizeof(traceTimes[0]) && seconds() >= traceTimes[traceSample]) {
-        ++traceSample;
-        trace.paired = trace.listening = 0;
-        for (int i = 0; i < 4; ++i) {
-            if (records[i].paired) trace.paired |= 1u << i;
-            if (peers[i]->live) trace.listening |= 1u << i;
-        }
-        esp_openthread_lock_acquire(portMAX_DELAY);
-        auto *ot = esp_openthread_get_instance();
-        trace.role = otThreadGetDeviceRole(ot);
-        trace.srp = otSrpServerGetState(ot);
-        esp_openthread_lock_release();
-        saveTrace();
-    }
-    if (desired >= 0 && !sending && !lighting_busy() && seconds() >= commandDue && pairingSlot < 0 &&
-        (readySignal != ReadySignal::Flashing || esp_timer_get_time() >= readyCommandDue)) {
-        sending = true;
-        sent = desired;
-        CHIP_ERROR err = commissioner().GetConnectedDevice(nodeFor(0), &commandConnection, &commandFailure);
-        if (err != CHIP_NO_ERROR) commandResult(err);
-    }
+    for (auto &p : peerStore) p.tick();
+    for (int i = 0; i < kLamps; ++i)
+        lamps_set_endpoint(i, records[i].paired ? records[i].on : kInvalidEndpointId);
+    lamps_tick(pairingSlot < 0);
 }
+static std::atomic<bool> kickQueued{false};
 static void timerCallback(void *) {
-    CHIP_ERROR err = DeviceLayer::PlatformMgr().ScheduleWork(tick, 0);
-    if (err != CHIP_NO_ERROR) ESP_LOGW(TAG, "Work queue busy: %s", ErrorStr(err));
+    if (kickQueued.exchange(true)) return;
+    CHIP_ERROR err = DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t arg) { kickQueued = false; tick(arg); }, 0);
+    if (err != CHIP_NO_ERROR) { kickQueued = false; ESP_LOGW(TAG, "Work queue busy: %s", ErrorStr(err)); }
 }
+void hub_kick() { timerCallback(nullptr); }
 
 static void paired(ScopedNodeId node) {
     discoveryDeadline = 0;
@@ -439,11 +320,11 @@ static void paired(ScopedNodeId node) {
     if (slot < 0 || node.GetNodeId() != nodeFor(slot)) { ESP_LOGE(TAG, "Unexpected commissioning result"); return; }
     records[slot] = Record{};
     records[slot].paired = 1;
-    if (save(slot)) ESP_LOGI(TAG, "%s commissioned and persisted; discovering endpoints", names[slot]);
-    peers[slot]->due = seconds() + 2;
+    if (save(slot)) ESP_LOGI(TAG, "%s commissioned and persisted; discovering endpoints", kSlotNames[slot]);
+    peerStore[slot].due = seconds() + 2;
 }
 static void pairingFailed(ScopedNodeId, CHIP_ERROR error, Controller::CommissioningStage,
-                         std::optional<Credentials::AttestationVerificationResult>) {
+                          std::optional<Credentials::AttestationVerificationResult>) {
     ESP_LOGE(TAG, "Commissioning failed: %s; correct cause then retry", ErrorStr(error));
     discoveryDeadline = 0;
     pairingSlot = -1;
@@ -456,7 +337,7 @@ static void paseResult(CHIP_ERROR error) {
     }
 }
 static int findSlot(const char *name) {
-    for (int i = 0; i < 4; ++i) if (!strcmp(name, names[i])) return i;
+    for (int i = 0; i < kSlots; ++i) if (!strcmp(name, kSlotNames[i])) return i;
     return -1;
 }
 static void removed(NodeId node, CHIP_ERROR error) {
@@ -464,13 +345,13 @@ static void removed(NodeId node, CHIP_ERROR error) {
     pairingSlot = -1;
     if (slot < 0 || node != nodeFor(slot)) return;
     if (error != CHIP_NO_ERROR) {
-        ESP_LOGW(TAG, "Remove %s failed: %s; saved pairing retained", names[slot], ErrorStr(error));
-        peers[slot]->due = seconds() + 2;
+        ESP_LOGW(TAG, "Remove %s failed: %s; saved pairing retained", kSlotNames[slot], ErrorStr(error));
+        peerStore[slot].due = seconds() + 2;
         return;
     }
     records[slot] = Record{};
     save(slot);
-    ESP_LOGI(TAG, "%s fabric removed; ready to pair again", names[slot]);
+    ESP_LOGI(TAG, "%s fabric removed; ready to pair again", kSlotNames[slot]);
 }
 static bool endpointNumber(const char *text, EndpointId &out) {
     char *end;
@@ -479,52 +360,96 @@ static bool endpointNumber(const char *text, EndpointId &out) {
     out = static_cast<EndpointId>(value);
     return true;
 }
+
+// Thread channel and role, for status output and the web API.
+void hub_thread_info(unsigned &role, unsigned &channel) {
+    esp_openthread_lock_acquire(portMAX_DELAY);
+    auto *ot = esp_openthread_get_instance();
+    role = unsigned(otThreadGetDeviceRole(ot));
+    channel = otLinkGetChannel(ot);
+    esp_openthread_lock_release();
+}
+
+static bool setThreadChannel(unsigned channel) {
+    esp_openthread_lock_acquire(portMAX_DELAY);
+    auto *ot = esp_openthread_get_instance();
+    otOperationalDataset dataset{};
+    otError err = otDatasetCreateNewNetwork(ot, &dataset);
+    if (err == OT_ERROR_NONE) {
+        strcpy(dataset.mNetworkName.m8, "Lights");
+        dataset.mChannel = uint16_t(channel);
+        dataset.mComponents.mIsChannelPresent = true;
+        otThreadSetEnabled(ot, false);
+        err = otDatasetSetActive(ot, &dataset);
+        if (otThreadSetEnabled(ot, true) != OT_ERROR_NONE && err == OT_ERROR_NONE) err = OT_ERROR_FAILED;
+    }
+    esp_openthread_lock_release();
+    return err == OT_ERROR_NONE;
+}
+
+// key=value pairs → LampTarget, shared by console and web.
+bool hub_parse_target_args(int argc, char **argv, LampTarget &t) {
+    for (int i = 0; i < argc; ++i) {
+        const char *a = argv[i];
+        const char *eq = strchr(a, '=');
+        if (!strcmp(a, "on")) { t.on = 1; continue; }
+        if (!strcmp(a, "off")) { t.on = 0; continue; }
+        if (!strcmp(a, "toggle")) { t.toggle = true; continue; }
+        if (!eq) return false;
+        const int v = atoi(eq + 1);
+        const size_t n = eq - a;
+        if (n == 5 && !strncmp(a, "level", 5)) t.level = std::clamp(v, 0, 100);
+        else if (n == 6 && !strncmp(a, "kelvin", 6)) t.kelvin = std::clamp(v, 1000, 10000);
+        else if (n == 3 && !strncmp(a, "hue", 3)) t.hue = ((v % 360) + 360) % 360;
+        else if (n == 3 && !strncmp(a, "sat", 3)) t.sat = std::clamp(v, 0, 100);
+        else return false;
+    }
+    return true;
+}
+
 static esp_err_t console(int argc, char **argv) {
     esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
-    if (argc == 1 && !strcmp(argv[0], "history")) {
-        BootTrace previous;
-        size_t length = sizeof(previous);
-        esp_err_t err = nvs_get_blob(store, "prevtrace", &previous, &length);
-        if (err == ESP_OK && length == sizeof(previous) && previous.version == 1)
-            printTrace("Previous startup", previous);
-        else ESP_LOGI(TAG, "No previous startup trace");
-        printTrace("Current startup", trace);
-        return ESP_OK;
-    }
     if (argc == 1 && !strcmp(argv[0], "status")) {
-        ESP_LOGI(TAG, "Startup ready signal: %s", readySignalName());
-        lighting_status();
         ESP_LOGI(TAG, "Heap free=%u largest=%u min=%u pairing=%s storage=%s",
                  unsigned(heap_caps_get_free_size(MALLOC_CAP_INTERNAL)),
                  unsigned(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL)),
                  unsigned(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL)),
-                 pairingSlot < 0 ? "idle" : names[pairingSlot], storageHealthy ? "ok" : "ERROR");
-        for (int i = 0; i < 4; ++i)
-            ESP_LOGI(TAG, "%s node=0x%llx paired=%u onEP=%u offEP=%u listening=%u",
-                     names[i], static_cast<unsigned long long>(nodeFor(i)), records[i].paired,
-                     records[i].on, records[i].off, peers[i]->live);
+                 pairingSlot < 0 ? "idle" : kSlotNames[pairingSlot], storageHealthy ? "ok" : "ERROR");
+        LampView v;
+        for (int i = 0; i < kSlots; ++i) {
+            bool listening = peerStore[i].live;
+            if (isLamp(i)) { lamps_view(i, v); listening = v.online; }
+            ESP_LOGI(TAG, "%s node=0x%llx paired=%u onEP=%u offEP=%u listening=%u", kSlotNames[i],
+                     static_cast<unsigned long long>(nodeFor(i)), records[i].paired, records[i].on, records[i].off, listening);
+        }
+        lamps_status();
+        unsigned role, channel;
+        hub_thread_info(role, channel);
         esp_openthread_lock_acquire(portMAX_DELAY);
-        auto *ot = esp_openthread_get_instance();
-        ESP_LOGI(TAG, "Thread role=%u SRP=%u", unsigned(otThreadGetDeviceRole(ot)), unsigned(otSrpServerGetState(ot)));
+        const unsigned srp = unsigned(otSrpServerGetState(esp_openthread_get_instance()));
         esp_openthread_lock_release();
+        ESP_LOGI(TAG, "Thread role=%u SRP=%u channel=%u", role, srp, channel);
+        web_status();
         return ESP_OK;
     }
+    if (argc >= 3 && !strcmp(argv[0], "set")) {
+        uint8_t mask;
+        LampTarget t;
+        if (!store_parse_target(argv[1], mask) || !hub_parse_target_args(argc - 2, argv + 2, t)) return ESP_ERR_INVALID_ARG;
+        lamps_apply(mask, t);
+        hub_kick();
+        return ESP_OK;
+    }
+    // Shortcuts kept from the single-bulb firmware.
     if (argc == 1 && (!strcmp(argv[0], "on") || !strcmp(argv[0], "off"))) {
-        requestState(!strcmp(argv[0], "on")); return ESP_OK;
-    }
-    if (argc == 2 && !strcmp(argv[0], "level")) {
-        char *end; unsigned long percent = strtoul(argv[1], &end, 10);
-        if (!*argv[1] || *end || percent > 100) return ESP_ERR_INVALID_ARG;
-        cancelReadySignal(); desired = -1;
-        return lighting_level(percent) ? ESP_OK : ESP_ERR_INVALID_STATE;
-    }
-    if (argc == 2 && !strcmp(argv[0], "color") && (!strcmp(argv[1], "next") || !strcmp(argv[1], "prev"))) {
-        requestState(true);
-        return lighting_color(!strcmp(argv[1], "next") ? 1 : -1) ? ESP_OK : ESP_ERR_INVALID_STATE;
+        LampTarget t;
+        t.on = !strcmp(argv[0], "on");
+        lamps_apply(hub_paired_lamp_mask(), t);
+        return ESP_OK;
     }
     if (argc == 3 && !strcmp(argv[0], "pair")) {
         int slot = findSlot(argv[1]);
-        if (slot < 0 || pairingSlot >= 0 || sending || lighting_busy() || !storageHealthy || records[slot].paired) return ESP_ERR_INVALID_STATE;
+        if (slot < 0 || pairingSlot >= 0 || lamps_busy() || !storageHealthy || records[slot].paired) return ESP_ERR_INVALID_STATE;
         otOperationalDatasetTlvs dataset;
         esp_openthread_lock_acquire(portMAX_DELAY);
         auto *ot = esp_openthread_get_instance();
@@ -532,35 +457,84 @@ static esp_err_t console(int argc, char **argv) {
         otError err = otDatasetGetActiveTlvs(ot, &dataset);
         esp_openthread_lock_release();
         if (err != OT_ERROR_NONE || role < OT_DEVICE_ROLE_CHILD) return ESP_ERR_INVALID_STATE;
+        lamps_cancel();
         pairingSlot = slot;
         discoveryDeadline = seconds() + 40;
         esp_err_t result = ctrl::pairing_code_thread(nodeFor(slot), argv[2], dataset.mTlvs, dataset.mLength);
         if (result != ESP_OK) { pairingSlot = -1; discoveryDeadline = 0; }
+        else ESP_LOGI(TAG, "Pairing %s: searching over Bluetooth for up to 40 s", kSlotNames[slot]);
         return result;
     }
     if (argc == 2 && !strcmp(argv[0], "remove")) {
         int slot = findSlot(argv[1]);
-        if (slot < 0 || pairingSlot >= 0 || sending || lighting_busy() || !records[slot].paired ||
-            (peers[slot]->busy && !peers[slot]->live)) return ESP_ERR_INVALID_STATE;
-        peers[slot]->client.reset();
-        peers[slot]->busy = peers[slot]->live = peers[slot]->finished = false;
+        if (slot < 0 || pairingSlot >= 0 || lamps_busy() || !records[slot].paired ||
+            (peerStore[slot].busy && !peerStore[slot].live)) return ESP_ERR_INVALID_STATE;
+        peerStore[slot].client.reset();
+        peerStore[slot].busy = peerStore[slot].live = peerStore[slot].finished = false;
         pairingSlot = slot;
         esp_err_t result = ctrl::matter_controller_client::get_instance().unpair(nodeFor(slot), removed);
         if (result != ESP_OK) pairingSlot = -1;
         return result;
     }
+    if (argc == 2 && !strcmp(argv[0], "forget")) {
+        // For a device that was factory reset and can no longer acknowledge removal.
+        int slot = findSlot(argv[1]);
+        if (slot < 0 || pairingSlot >= 0 || !records[slot].paired) return ESP_ERR_INVALID_STATE;
+        peerStore[slot].client.reset();
+        peerStore[slot].busy = peerStore[slot].live = peerStore[slot].finished = false;
+        records[slot] = Record{};
+        ESP_LOGW(TAG, "%s forgotten locally; the device may keep a stale fabric until it is factory reset", kSlotNames[slot]);
+        return save(slot) ? ESP_OK : ESP_FAIL;
+    }
     if ((argc == 3 || argc == 4) && !strcmp(argv[0], "map")) {
         int slot = findSlot(argv[1]);
         EndpointId on, off = kInvalidEndpointId;
-        if (slot < 0 || !records[slot].paired || pairingSlot >= 0 || (peers[slot]->busy && !peers[slot]->live) ||
-            !endpointNumber(argv[2], on) || (slot != 0 && (argc != 4 || !endpointNumber(argv[3], off) || off == on)))
+        if (slot < 0 || !records[slot].paired || pairingSlot >= 0 || (peerStore[slot].busy && !peerStore[slot].live) ||
+            !endpointNumber(argv[2], on) || (!isLamp(slot) && (argc != 4 || !endpointNumber(argv[3], off) || off == on)))
             return ESP_ERR_INVALID_ARG;
         records[slot].on = on; records[slot].off = off;
-        peers[slot]->live = false;
-        peers[slot]->restart = true;
+        peerStore[slot].live = false;
+        peerStore[slot].restart = true;
         return save(slot) ? ESP_OK : ESP_FAIL;
     }
-    ESP_LOGI(TAG, "Commands: matter esp hub status | history | pair SLOT CODE | remove SLOT | on | off | level PERCENT | color next/prev | map SLOT ON_EP [OFF_EP]");
+    if (argc >= 2 && !strcmp(argv[0], "wifi")) {
+        if (argc == 2 && !strcmp(argv[1], "status")) { web_status(); return ESP_OK; }
+        if (argc == 2 && (!strcmp(argv[1], "off") || !strcmp(argv[1], "on"))) {
+            store_config().wifiEnabled = !strcmp(argv[1], "on");
+            if (!store_save()) return ESP_FAIL;
+            ESP_LOGI(TAG, "Wi-Fi %s; restarting", store_config().wifiEnabled ? "enabled" : "disabled");
+            web_restart_soon();
+            return ESP_OK;
+        }
+        if (argc == 3 || argc == 2) {
+            const char *pass = argc == 3 ? argv[2] : "";
+            if (strlen(argv[1]) > 32 || strlen(pass) > 63) return ESP_ERR_INVALID_ARG;
+            if (!store_set_wifi(argv[1], pass)) return ESP_FAIL;
+            store_config().wifiEnabled = 1;
+            store_save();
+            ESP_LOGI(TAG, "Wi-Fi network saved; restarting to connect");
+            web_restart_soon();
+            return ESP_OK;
+        }
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (argc == 2 && !strcmp(argv[0], "channel")) {
+        char *end;
+        unsigned long channel = strtoul(argv[1], &end, 10);
+        if (!*argv[1] || *end || channel < 11 || channel > 26) return ESP_ERR_INVALID_ARG;
+        for (const auto &r : records) {
+            if (r.paired) {
+                ESP_LOGE(TAG, "Change the Thread channel before pairing anything; paired devices would be stranded");
+                return ESP_ERR_INVALID_STATE;
+            }
+        }
+        if (!setThreadChannel(channel)) return ESP_FAIL;
+        ESP_LOGI(TAG, "New Thread network on channel %lu", channel);
+        return ESP_OK;
+    }
+    ESP_LOGI(TAG, "Commands: matter esp hub status | pair SLOT CODE | remove SLOT | forget SLOT | map SLOT ON_EP [OFF_EP] | "
+                  "set TARGET on|off|toggle level=N kelvin=N hue=N sat=N | on | off | wifi SSID [PASSWORD] | wifi on|off|status | channel 11-26");
+    ESP_LOGI(TAG, "Slots: lamp1..lamp5, remote1, remote2. Targets: all, lamp1..lamp5, group1..group6");
     return ESP_ERR_INVALID_ARG;
 }
 
@@ -573,15 +547,14 @@ static void startThread() {
         otOperationalDataset dataset{};
         err = otDatasetCreateNewNetwork(ot, &dataset);
         if (err == OT_ERROR_NONE) {
-            strcpy(dataset.mNetworkName.m8, "C6-Lab");
+            strcpy(dataset.mNetworkName.m8, "Lights");
             err = otDatasetSetActive(ot, &dataset);
         }
     }
     if (err != OT_ERROR_NONE) { ESP_LOGE(TAG, "Thread dataset error %u", unsigned(err)); abort(); }
     otLinkModeConfig mode{};
     mode.mRxOnWhenIdle = mode.mDeviceType = mode.mNetworkData = true;
-    if (otThreadSetLinkMode(ot, mode) != OT_ERROR_NONE ||
-        otThreadSetRouterEligible(ot, true) != OT_ERROR_NONE ||
+    if (otThreadSetLinkMode(ot, mode) != OT_ERROR_NONE || otThreadSetRouterEligible(ot, true) != OT_ERROR_NONE ||
         otIp6SetEnabled(ot, true) != OT_ERROR_NONE || otThreadSetEnabled(ot, true) != OT_ERROR_NONE) abort();
     otSrpServerSetEnabled(ot, true);
     esp_openthread_lock_release();
@@ -607,29 +580,53 @@ static void installFabricIpk() {
     set_issuer_ipk(ByteSpan(ipk));
     Crypto::ClearSecretData(ipk);
 }
+
+// PostmanB's baseline stored bulb/door/desk/bedside records under those names
+// with node IDs 0x100..0x103. lamp1/remote1/remote2 use the same node IDs.
+static void migrateBaseline() {
+    static const struct { const char *from; int to; } moves[] = {{"bulb", 0}, {"door", 5}, {"desk", 6}};
+    for (const auto &m : moves) {
+        Record old;
+        size_t size = sizeof(old);
+        if (nvs_get_blob(store, m.from, &old, &size) != ESP_OK || size != sizeof(old) || old.version != 1) continue;
+        if (!records[m.to].paired && old.paired) {
+            records[m.to] = old;
+            if (save(m.to)) ESP_LOGI(TAG, "Migrated baseline %s pairing to %s", m.from, kSlotNames[m.to]);
+        }
+        nvs_erase_key(store, m.from);
+        nvs_commit(store);
+    }
+    Record bedside;
+    size_t size = sizeof(bedside);
+    if (nvs_get_blob(store, "bedside", &bedside, &size) == ESP_OK) {
+        ESP_LOGW(TAG, "Baseline bedside remote (node 0x103) is not carried over; factory reset it and pair as remote2 if needed");
+        nvs_erase_key(store, "bedside");
+        nvs_commit(store);
+    }
+}
+
+static vprintf_like_t consolePrinter = &vprintf;
+static int connectedLog(const char *format, va_list args) {
+    // A charger has no USB host to drain diagnostic output.
+    return usb_serial_jtag_is_connected() ? consolePrinter(format, args) : 0;
+}
+
 extern "C" void app_main() {
     consolePrinter = esp_log_set_vprintf(connectedLog);
     // Never erase identity automatically on NVS errors.
     ESP_ERROR_CHECK(nvs_flash_init());
     ESP_ERROR_CHECK(nvs_flash_init_partition("matter_nvs"));
     ESP_ERROR_CHECK(nvs_open_from_partition("matter_nvs", "hub", NVS_READWRITE, &store));
-    BootTrace previous;
-    size_t traceLength = sizeof(previous);
-    if (nvs_get_blob(store, "boottrace", &previous, &traceLength) == ESP_OK &&
-        traceLength == sizeof(previous) && previous.version == 1) {
-        trace.boot = previous.boot + 1;
-        ESP_ERROR_CHECK(nvs_set_blob(store, "prevtrace", &previous, sizeof(previous)));
-    }
-    trace.reset = esp_reset_reason();
-    traceStage(1);
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kSlots; ++i) {
         size_t size = sizeof(Record);
-        esp_err_t err = nvs_get_blob(store, names[i], &records[i], &size);
+        esp_err_t err = nvs_get_blob(store, kSlotNames[i], &records[i], &size);
         if (err == ESP_ERR_NVS_NOT_FOUND) records[i] = Record{};
         else if (err != ESP_OK || size != sizeof(Record) || records[i].version != 1) {
-            ESP_LOGE(TAG, "Invalid saved %s record; refusing identity reset", names[i]); abort();
+            ESP_LOGE(TAG, "Invalid saved %s record; refusing identity reset", kSlotNames[i]); abort();
         }
     }
+    migrateBaseline();
+    store_init(store);
     install_persistent_issuer();
     static esp_openthread_platform_config_t platform{};
     platform.radio_config.radio_mode = RADIO_MODE_NATIVE;
@@ -639,44 +636,40 @@ extern "C" void app_main() {
     platform.port_config.task_queue_size = 10;
     ESP_ERROR_CHECK(set_openthread_platform_config(&platform));
     ESP_ERROR_CHECK(esp_matter::start(nullptr));
-    traceStage(2);
     {
         esp_matter::lock::ScopedChipStackLock lock(portMAX_DELAY);
         startThread();
-        traceStage(3);
         auto &controller = ctrl::matter_controller_client::get_instance();
         ESP_ERROR_CHECK(controller.init(0xc600, 1, 5540));
         ESP_ERROR_CHECK(controller.setup_commissioner());
         installFabricIpk();
-        lighting_init(store, [](bool ok) { if (ok) ++trace.acknowledged; else ++trace.failed; });
         ctrl::pairing_command_callbacks_t callbacks{};
         callbacks.pase_callback = paseResult;
         callbacks.commissioning_success_callback = paired;
         callbacks.commissioning_failure_callback = pairingFailed;
         ctrl::pairing_command::get_instance().set_callbacks(callbacks);
-        traceStage(4);
     }
     static const esp_matter::console::command_t commands[] = {
-        { "hub", "Local three-remote bulb controller", console }
+        {"hub", "Local five-lamp controller", console}
     };
     ESP_ERROR_CHECK(esp_matter::console::add_commands(commands, 1));
     esp_timer_create_args_t timerArgs{};
     timerArgs.callback = timerCallback;
-    timerArgs.name = "hub_retry";
+    timerArgs.name = "hub_tick";
     static esp_timer_handle_t timer;
     ESP_ERROR_CHECK(esp_timer_create(&timerArgs, &timer));
-    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 1000000));
-    traceStage(5);
+    // 200 ms keeps slider changes responsive; every deadline inside is time-based.
+    ESP_ERROR_CHECK(esp_timer_start_periodic(timer, 200000));
     ESP_LOGI(TAG, "Local hub started. Wait for Thread leader, then: matter esp hub status");
-    // Hub operation starts before optional console initialization, including
-    // terminal probing. Console setup must never gate subscriptions or control.
+    // Wi-Fi and the web app start after the Matter stack, and never gate it.
+    if (store_config().wifiEnabled) web_start();
+    else ESP_LOGW(TAG, "Wi-Fi disabled (matter esp hub wifi on to enable)");
     auto startConsole = [](void *) {
         // Native USB console setup is useful only with an actual USB host.
         // A charger must never enter its driver/terminal initialization path.
         while (!usb_serial_jtag_is_connected()) vTaskDelay(pdMS_TO_TICKS(250));
         esp_err_t err = esp_matter::console::init();
         if (err != ESP_OK) ESP_LOGW(TAG, "Optional console unavailable: %s", esp_err_to_name(err));
-        DeviceLayer::PlatformMgr().ScheduleWork([](intptr_t) { traceStage(6); }, 0);
         vTaskDelete(nullptr);
     };
     if (xTaskCreate(startConsole, "hub_console_init", 4096, nullptr, 1, nullptr) != pdPASS)
