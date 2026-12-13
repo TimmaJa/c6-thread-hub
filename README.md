@@ -72,8 +72,9 @@ Tried one of these? An issue or pull request saying it works (or doesn't) helps 
   10-15 devices on one board looks realistic after raising the slot count in the code.
 - **Other IKEA Matter devices**, such as plugs, should fit the lamp code with small changes.
   Sensors would need new code to read and show their data.
-- **Old IKEA TRÅDFRI (Zigbee) devices** don't work: they use a different radio protocol.
-  That would need a second ESP32 as a Zigbee radio next to this hub.
+- **Old IKEA TRÅDFRI (Zigbee) devices** aren't supported yet. The C6's radio can speak
+  Zigbee or Thread, but not both at the same time, so Zigbee would need a second ESP32-C6
+  or H2 as a Zigbee radio next to this hub, plus new code to link the two.
 - **A second board as a dedicated Thread radio** would make Wi-Fi and Thread more robust
   under heavy load. See [docs/HARDWARE.md](docs/HARDWARE.md#two-boards).
 

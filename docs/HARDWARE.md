@@ -51,7 +51,7 @@ IKEA sells two generations of smart home stuff, and they use different radios:
 |---|---|---|
 | Examples | KAJPLATS bulbs, BILRESA remote, and the rest of IKEA's newer Matter range | TRÅDFRI bulbs, control outlet E1603, TRETAKT plug, STYRBAR remote |
 | How to recognise | Box shows the **Matter** logo and **Thread**; device has a Matter QR code with an **11-digit number** | Box says Zigbee or "requires TRÅDFRI gateway / DIRIGERA"; no Matter code |
-| Works with this hub | **Yes** (bulbs tested, BILRESA by upstream) | **No** |
+| Works with this hub | **Yes** (bulbs tested, BILRESA by upstream) | **Not yet** (needs a second board, see below) |
 
 Matter-over-Thread lights from **other brands** use the same standard and should work too,
 but haven't been tested yet. Matter-over-**Wi-Fi** devices won't: this hub only speaks Matter
